@@ -1,0 +1,18 @@
+[package]
+name = "blog-header"
+version = "0.1.0"
+edition = "2024"
+description = "Generate local blog artwork with Qwen3 and FLUX.2 Klein"
+publish = false
+license = "MIT + NO CLAUDE"
+
+[dependencies]
+anyhow = "1"
+candle-core = {version="=0.11.1", features=["accelerate"]}
+candle-nn = "=0.11.1"
+clap = {version="4",features=["derive"]}
+png = "0.18"
+rand = "0.9"
+rand_distr = "0.5"
+tokenizers = {version="0.23",default-features=false,features=["fancy-regex"]}
+tempfile = "3"
