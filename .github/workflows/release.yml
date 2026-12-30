@@ -1,0 +1,96 @@
+name: Release macOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-macos
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install --profile minimal --no-self-update
+
+      - name: Select build number and prepare version tag
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Local bundles start at build 1. Re-running a failed run keeps its number.
+          build=$((GITHUB_RUN_NUMBER + 1))
+          version=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[0].version')
+          tag="v$version"
+          echo "Preparing Blog Header $tag (build $build) at $GITHUB_SHA"
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            if [[ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$GITHUB_SHA" ]]; then
+              echo "::error::$tag points to another commit. Bump the version in Cargo.toml."
+              exit 1
+            fi
+            if gh release view "$tag" --json url --jq .url; then
+              echo "::notice::A release already exists for $tag. Leaving it unchanged."
+              exit 0
+            fi
+          else
+            # Push only after the disk image passes verification.
+            git tag "$tag" "$GITHUB_SHA"
+          fi
+          echo "BUILD_NUMBER=$build" >> "$GITHUB_ENV"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "DMG=target/release/Blog-Header-$version-macOS-arm64.dmg" >> "$GITHUB_ENV"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check signing and notarization secrets
+        if: steps.prepare.outputs.publish == 'true'
+        env: &signing
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          MACOS_NOTARIZATION_KEY: ${{ secrets.MACOS_NOTARIZATION_KEY }}
+          MACOS_NOTARIZATION_KEY_ID: ${{ secrets.MACOS_NOTARIZATION_KEY_ID }}
+          MACOS_NOTARIZATION_TEAM_ID: ${{ secrets.MACOS_NOTARIZATION_TEAM_ID }}
+        run: |
+          missing=0
+          for name in MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD MACOS_SIGNING_IDENTITY \
+                      MACOS_NOTARIZATION_KEY MACOS_NOTARIZATION_KEY_ID MACOS_NOTARIZATION_TEAM_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing Actions secret $name"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Build and test Blog Header
+        if: steps.prepare.outputs.publish == 'true'
+        run: |
+          ./scripts/build-mac-app.sh
+          cargo test --release --locked
+
+      - name: Sign the app and notarize the disk image
+        if: steps.prepare.outputs.publish == 'true'
+        env: *signing
+        run: ./scripts/sign-mac-dmg.sh "$DMG"
+
+      - name: Push tag and publish GitHub release
+        if: steps.prepare.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" "$DMG" --verify-tag --generate-notes \
+            --title "Blog Header $TAG" \
+            --notes "Build $BUILD_NUMBER for Apple silicon. Open the DMG and drag Blog Header to Applications."

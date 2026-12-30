@@ -1,7 +1,9 @@
 mod fields;
 mod view;
 
-use crate::{Args, Event, Input, Output, check_destination, flux, png_file, save_png};
+use crate::{
+    Args, Event, Input, Output, check_destination, flux, png_file, save_png, validate_dimensions,
+};
 use anyhow::{Context as _, Result};
 use fields::Fields;
 use gpui::{
@@ -154,6 +156,7 @@ struct Editor {
     progress: f32,
     status: String,
     error: Option<String>,
+    image_prompt: Option<String>,
     frame: Option<Arc<RenderImage>>,
     preview_step: Option<usize>,
     // Only the finished image can be exported.
@@ -169,8 +172,8 @@ impl Editor {
                 .and_then(|url| url.to_file_path())
         });
         Self {
+            fields: Fields::new(window, cx, args.width, args.height),
             args,
-            fields: Fields::new(window, cx),
             models,
             previews: true,
             running: false,
@@ -178,6 +181,7 @@ impl Editor {
             progress: 0.,
             status: "Ready to generate".into(),
             error: None,
+            image_prompt: None,
             frame: None,
             preview_step: None,
             final_rgb: None,
@@ -225,21 +229,34 @@ impl Editor {
         if self.running || self.saving {
             return;
         }
-        let (headline, body) = self.fields.values();
+        let headline = self.fields.headline.value();
         if headline.trim().is_empty() {
             self.error = Some("Enter a headline to generate a header.".into());
-            window.focus(&self.fields.headline.focus_handle(cx), cx);
+            window.focus(&self.fields.headline.view.focus_handle(cx), cx);
             cx.notify();
             return;
         }
+        let dimensions =
+            match parse_dimensions(&self.fields.width.value(), &self.fields.height.value()) {
+                Ok(size) => size,
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    cx.notify();
+                    return;
+                }
+            };
         let Some(dir) = self.models.clone() else {
             self.choose_models(true, cx);
             return;
         };
+        let body = self.fields.body.value();
+        // Keep previews and PNG export tied to this render even if the fields change.
+        (self.args.width, self.args.height) = dimensions;
         let job = self.args.job(dir);
         self.running = true;
         self.seed = Some(job.seed);
         self.error = None;
+        self.image_prompt = None;
         self.final_rgb = None;
         self.preview_step = None;
         if let Some(old) = self.frame.take() {
@@ -304,7 +321,8 @@ impl Editor {
             Event::Writing | Event::UsingPrompt => {
                 (self.progress, self.status) = (0.05, "Writing the image prompt".into())
             }
-            Event::Encoding(_) => {
+            Event::Encoding(prompt) => {
+                self.image_prompt = Some(prompt);
                 (self.progress, self.status) = (0.12, "Encoding the prompt".into())
             }
             Event::Rendering => {
@@ -381,6 +399,19 @@ impl Editor {
     }
 }
 
+fn parse_dimensions(width: &str, height: &str) -> Result<(usize, usize)> {
+    let width = width
+        .trim()
+        .parse()
+        .context("Enter a whole number for width.")?;
+    let height = height
+        .trim()
+        .parse()
+        .context("Enter a whole number for height.")?;
+    validate_dimensions(width, height)?;
+    Ok((width, height))
+}
+
 fn render_image(width: usize, height: usize, rgb: &[u8]) -> RenderImage {
     // GPUI's sprite atlas accepts BGRA bytes in an image::Frame.
     let pixels = image::RgbaImage::from_fn(width as u32, height as u32, |x, y| {
@@ -404,6 +435,24 @@ fn export(mut path: PathBuf, width: usize, height: usize, rgb: &[u8]) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_fields_accept_valid_pixel_sizes() -> Result<()> {
+        assert_eq!(parse_dimensions("1024", "512")?, (1024, 512));
+        assert_eq!(parse_dimensions(" 640 ", "960\n")?, (640, 960));
+        assert_eq!(parse_dimensions("2048", "512")?, (2048, 512));
+        for (width, height) in [
+            ("", "512"),
+            ("512", "abc"),
+            ("512.5", "512"),
+            ("64", "512"),
+            ("1024", "513"),
+            ("2048", "1024"),
+        ] {
+            assert!(parse_dimensions(width, height).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn frame_preserves_rgb_colors_in_gpui_byte_order() {

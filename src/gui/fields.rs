@@ -5,20 +5,31 @@ use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSFont, NSTextView,
 };
-use objc2_foundation::NSUndoManager;
+use objc2_foundation::{NSString, NSUndoManager};
 use std::ptr::NonNull;
 
+pub struct Field {
+    pub view: NativeView,
+    text: Retained<NSTextView>,
+}
+
+impl Field {
+    pub fn value(&self) -> String {
+        self.text.string().to_string()
+    }
+}
+
 pub struct Fields {
-    pub headline: NativeView,
-    pub body: NativeView,
-    title: Retained<NSTextView>,
-    article: Retained<NSTextView>,
+    pub headline: Field,
+    pub body: Field,
+    pub width: Field,
+    pub height: Field,
 }
 
 impl Fields {
-    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+    pub fn new(window: &mut Window, cx: &mut App, width: usize, height: usize) -> Self {
         let main = MainThreadMarker::new().expect("GPUI runs on the main thread");
-        let mut editor = |font_size| {
+        let mut editor = |font_size, dimension: Option<usize>| {
             let scroll = NSTextView::scrollableTextView(main);
             let text = scroll
                 .documentView()
@@ -29,6 +40,11 @@ impl Fields {
             text.setAllowsUndo(true);
             text.setFont(Some(&NSFont::systemFontOfSize(font_size)));
             scroll.setAutohidesScrollers(true);
+            if let Some(pixels) = dimension {
+                text.setFieldEditor(true);
+                text.setString(&NSString::from_str(&pixels.to_string()));
+                scroll.setHasVerticalScroller(false);
+            }
 
             // SAFETY: The scroll view was just created on the main thread and has
             // no superview. NativeView retains it for the entire attachment.
@@ -44,31 +60,39 @@ impl Fields {
             handle.reserve_action::<super::SwitchField>();
             handle.reserve_action::<super::Undo>();
             handle.reserve_action::<super::Redo>();
-            (handle, text)
+            Field { view: handle, text }
         };
-        let (headline, title) = editor(15.);
-        let (body, article) = editor(14.);
-        window.focus(&headline.focus_handle(cx), cx);
-        Self {
-            headline,
-            body,
-            title,
-            article,
-        }
+        let fields = Self {
+            headline: editor(15., None),
+            body: editor(14., None),
+            width: editor(14., Some(width)),
+            height: editor(14., Some(height)),
+        };
+        window.focus(&fields.headline.view.focus_handle(cx), cx);
+        fields
     }
 
-    pub fn values(&self) -> (String, String) {
-        (
-            self.title.string().to_string(),
-            self.article.string().to_string(),
-        )
+    fn in_order(&self) -> [&Field; 4] {
+        [&self.headline, &self.body, &self.width, &self.height]
+    }
+
+    pub fn switch_field(&self, window: &mut Window, cx: &mut App) {
+        let mut fields = self.in_order();
+        if window.modifiers().shift {
+            fields.reverse();
+        }
+        let next = fields
+            .iter()
+            .position(|field| field.view.focus_handle(cx).is_focused(window))
+            .map_or(0, |i| (i + 1) % fields.len());
+        window.focus(&fields[next].view.focus_handle(cx), cx);
     }
 
     pub fn undo_manager(&self, window: &Window, cx: &App) -> Option<Retained<NSUndoManager>> {
-        if self.headline.focus_handle(cx).is_focused(window) {
-            self.title.undoManager()
-        } else {
-            self.article.undoManager()
-        }
+        self.in_order()
+            .into_iter()
+            .find(|field| field.view.focus_handle(cx).is_focused(window))?
+            .text
+            .undoManager()
     }
 }

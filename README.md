@@ -11,10 +11,11 @@ Double-click **Blog Header.app** in `target/release`. To build or refresh the Fi
 open "target/release/Blog Header.app"
 ```
 
-1. Enter a **Headline**. Paste an article into **Body** or leave it blank. Tab switches between the fields.
-2. Click **Generate header** or press **⌘ Return**. If prompted, choose a folder for the [model files](#set-up-the-model-directory). An empty folder works. The app remembers your selection. Use **Model folder** to change it.
-3. Follow the progress bar through prompt writing, denoising and decoding. With **Live previews** enabled, the frame shows the model’s current prediction after each of the first three Euler steps. The fourth step produces the final image. Early previews can be blurry. Turn previews off before generating to skip three extra decoder passes and use less memory.
-4. Click **Save PNG…** or press **⌘ S** to choose a destination. Save before generating another image or closing the window. The app keeps the image in memory until you save it.
+1. Enter a **Headline**. Paste an article into **Body** or leave it blank.
+2. Keep the default **Width** and **Height** of 1024 × 512 pixels or enter a [custom size](#image-settings). Tab and Shift Tab move between fields. Size changes apply to the next generation.
+3. Click **Generate header** or press **⌘ Return**. If prompted, choose a folder for the [model files](#set-up-the-model-directory). An empty folder works. The app remembers your selection. Use **Model folder** to change it.
+4. Follow the progress bar through prompt writing, denoising and decoding. With **Live previews** enabled, the frame shows the model’s current prediction after each of the first three Euler steps. The fourth step produces the final image. Early previews can be blurry. Turn previews off before generating to skip three extra decoder passes and use less memory.
+5. Click **Save PNG…** or press **⌘ S** to choose a destination. Save before generating another image or closing the window. The app keeps the image in memory until you save it.
 
 You can also run `cargo run --release` or `./target/release/blog-header --gui`. Use `--gui` with `--models-dir`, `--seed`, `--width` or `--height` to override the defaults for that session. For example,
 
@@ -106,7 +107,7 @@ To change the writing instructions permanently, edit [src/art-director.txt](src/
 
 ## Image settings
 
-The model layouts are specific to these weights. The defaults are 1024 × 512 pixels, four Euler steps, the FLUX.2 schedule, CFG 1.0 (one conditional pass), and a fresh random seed. `--seed -1` also randomizes. `--width` and `--height` accept multiples of 16 from 128 through 2048 with a total limit of 1,048,576 pixels. The writing instructions assume a wide header.
+The model layouts are specific to these weights. The defaults are 1024 × 512 pixels, four Euler steps, the FLUX.2 schedule, CFG 1.0 (one conditional pass), and a fresh random seed. `--seed -1` also randomizes. In both the app and the CLI, width and height must be multiples of 16 from 128 through 2048 with a total limit of 1,048,576 pixels. The writing instructions assume a wide header.
 
 Inference uses Rust, Candle and Apple Accelerate on the CPU. The Mac window uses Metal for display. Qwen weights are released before loading the diffusion model. With live previews on, the decoder stays in memory alongside FLUX. With previews off and on the CLI, the program releases FLUX before loading the decoder. Use the release build for inference.
 
@@ -126,6 +127,25 @@ The regular tests use small synthetic tensors and temporary files. With `GGUF_HO
 ```sh
 cargo test --release --locked live_previews_preserve_final_pixels -- --ignored
 ```
+
+## Publish a macOS release
+
+The [Release macOS workflow](.github/workflows/release.yml) builds an Apple silicon DMG. To set it up, add these [Actions secrets](https://github.com/davidfekke/blog-header/settings/secrets/actions) from the original signing files and credentials. The names match the `playmidi` workflow. GitHub keeps repository secrets separate.
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_CERTIFICATE` | Base64-encoded Developer ID Application `.p12` including the private key |
+| `MACOS_CERTIFICATE_PASSWORD` | Password used when exporting the `.p12` |
+| `MACOS_SIGNING_IDENTITY` | Full certificate name, such as `Developer ID Application: Example Inc (TEAMID)` |
+| `MACOS_NOTARIZATION_KEY` | Base64-encoded App Store Connect team API private key (`.p8`) |
+| `MACOS_NOTARIZATION_KEY_ID` | API key ID for that `.p8` |
+| `MACOS_NOTARIZATION_TEAM_ID` | App Store Connect **issuer ID** (UUID) used by `notarytool --issuer`. The ten-character developer team ID will fail here. |
+
+1. Set `[package].version` in `Cargo.toml` and push the commit you want to release. For example, `0.1.0` produces the tag `v0.1.0`.
+2. Open **Actions → Release macOS → Run workflow**, select the release branch and run it. Each new run uses the workflow run number plus one for `CFBundleVersion`. Local builds default to 1. Retrying the same run keeps its build number.
+3. Find the DMG under **Releases**. The workflow tests the build, signs the app and DMG, submits the DMG to Apple, staples the notarization ticket and verifies it before pushing the tag and publishing the release.
+
+The workflow reuses an existing tag on the same commit and leaves an existing release untouched. If the tag points to another commit, increment the version in `Cargo.toml` before releasing again.
 
 ## Implementation notes
 

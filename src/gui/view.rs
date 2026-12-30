@@ -1,7 +1,7 @@
-use super::{Editor, Generate, Redo, Save, SwitchField, Undo};
+use super::{Editor, Generate, Redo, Save, SwitchField, Undo, fields::Field};
 use gpui::{
-    Context, Div, Focusable, FontWeight, NativeView, ObjectFit, Role, Toggled, Window, div, img,
-    prelude::*, px, relative, rgb, white,
+    Context, Div, FontWeight, ObjectFit, PromptLevel, Role, Toggled, Window, div, img, prelude::*,
+    px, relative, rgb, white,
 };
 
 const INK: u32 = 0x192538;
@@ -21,14 +21,26 @@ fn heading(text: &'static str) -> Div {
         .child(text)
 }
 
-fn field(view: &NativeView) -> Div {
-    view.clone()
+fn field(input: &Field) -> Div {
+    input
+        .view
+        .clone()
         .into_element()
         .bg(white())
         .border_1()
         .border_color(rgb(LINE))
         .rounded(px(8.))
         .focus(|s| s.border_color(rgb(BLUE)))
+}
+
+fn dimension(label: &'static str, input: &Field) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .gap_2()
+        .child(div().font_weight(FontWeight::MEDIUM).child(label))
+        .child(field(input).h(px(36.)).px(px(6.)).py(px(7.)))
 }
 
 impl Editor {
@@ -121,6 +133,12 @@ impl Editor {
             )
             .child(
                 row()
+                    .gap_3()
+                    .child(dimension("Width (px)", &self.fields.width))
+                    .child(dimension("Height (px)", &self.fields.height)),
+            )
+            .child(
+                row()
                     .id("previews")
                     .role(Role::CheckBox)
                     .aria_label("Live previews")
@@ -171,28 +189,55 @@ impl Editor {
         let available = window.viewport_size();
         let width = (f32::from(available.width) - SIDEBAR - 66.)
             .min((f32::from(available.height) - 196.) * ratio);
-        let save = row()
-            .id("save")
-            .role(Role::Button)
-            .aria_label("Save PNG")
-            .px(px(14.))
-            .h(px(33.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(rgb(LINE))
-            .bg(white())
-            .font_weight(FontWeight::MEDIUM)
-            .when(self.final_rgb.is_none() || self.saving, |d| d.opacity(0.5))
-            .when(self.final_rgb.is_some() && !self.saving, |d| {
-                d.cursor_pointer()
-                    .hover(|s| s.border_color(rgb(BLUE)).text_color(rgb(BLUE)))
-                    .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
-            })
-            .child(if self.saving {
+        let button = |id: &'static str, label: &'static str| {
+            row()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(label)
+                .px(px(14.))
+                .h(px(33.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgb(LINE))
+                .bg(white())
+                .font_weight(FontWeight::MEDIUM)
+                .child(label)
+        };
+        let save = button(
+            "save",
+            if self.saving {
                 "Saving…"
             } else {
                 "Save PNG…"
-            });
+            },
+        )
+        .when(self.final_rgb.is_none() || self.saving, |d| d.opacity(0.5))
+        .when(self.final_rgb.is_some() && !self.saving, |d| {
+            d.cursor_pointer()
+                .hover(|s| s.border_color(rgb(BLUE)).text_color(rgb(BLUE)))
+                .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
+        });
+        let actions = row()
+            .gap_2()
+            .when(self.image_prompt.is_some(), |d| {
+                d.child(
+                    button("view-prompt", "View Prompt")
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(rgb(BLUE)).text_color(rgb(BLUE)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let Some(prompt) = &this.image_prompt {
+                                _ = window.prompt(
+                                    PromptLevel::Info,
+                                    "Image Prompt",
+                                    Some(prompt),
+                                    &["OK"],
+                                    cx,
+                                );
+                            }
+                        })),
+                )
+            })
+            .child(save);
         let frame = div()
             .flex()
             .items_center()
@@ -287,7 +332,7 @@ impl Editor {
                             .child(heading("Preview"))
                             .child(div().text_color(rgb(MUTED)).child(label)),
                     )
-                    .child(save),
+                    .child(actions),
             )
             .child(
                 div()
@@ -377,16 +422,7 @@ impl Render for Editor {
                 }
             }))
             .on_action(cx.listener(|this, _: &SwitchField, window, cx| {
-                let headline = this.fields.headline.focus_handle(cx);
-                let body = this.fields.body.focus_handle(cx);
-                window.focus(
-                    if headline.is_focused(window) {
-                        &body
-                    } else {
-                        &headline
-                    },
-                    cx,
-                );
+                this.fields.switch_field(window, cx);
             }))
             .child(self.sidebar(cx))
             .child(self.preview(window, cx))
