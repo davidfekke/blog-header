@@ -8,12 +8,23 @@ use gpui::{
     Bounds, Context, Focusable, KeyBinding, Menu, MenuItem, OsAction, PathPromptOptions,
     RenderImage, Window, WindowBounds, WindowOptions, actions, prelude::*, px, size,
 };
-use objc2_foundation::{NSURL, NSUserDefaults, ns_string};
+use objc2::{AnyThread, MainThreadMarker};
+use objc2_app_kit::{
+    NSAboutPanelOptionApplicationIcon, NSAboutPanelOptionApplicationName,
+    NSAboutPanelOptionApplicationVersion, NSAboutPanelOptionCredits, NSApplication, NSFont,
+    NSFontAttributeName, NSImage, NSLinkAttributeName, NSMutableParagraphStyle,
+    NSParagraphStyleAttributeName, NSTextAlignment,
+};
+use objc2_foundation::{
+    NSBundle, NSData, NSMutableAttributedString, NSMutableDictionary, NSRange, NSString, NSURL,
+    NSUserDefaults, ns_string,
+};
 use std::{path::PathBuf, sync::Arc};
 
 actions!(
     blog_header,
     [
+        About,
         Generate,
         Save,
         SwitchField,
@@ -27,8 +38,54 @@ actions!(
     ]
 );
 
+// Finder uses the bundle icon. Direct launches (cargo run or --gui) have no bundle.
+fn set_unbundled_dock_icon() {
+    if NSBundle::mainBundle().bundleIdentifier().is_some() {
+        return;
+    }
+    let data = NSData::with_bytes(include_bytes!("../assets/AppIcon.png"));
+    if let Some(icon) = NSImage::initWithData(NSImage::alloc(), &data) {
+        let main = MainThreadMarker::new().expect("GPUI runs on the main thread");
+        // SAFETY: AppKit receives a non-null image on the main thread.
+        unsafe { NSApplication::sharedApplication(main).setApplicationIconImage(Some(&icon)) };
+    }
+}
+
+fn show_about() {
+    let main = MainThreadMarker::new().expect("GPUI runs on the main thread");
+    let app = NSApplication::sharedApplication(main);
+    // Direct launches have no bundle metadata for the standard panel.
+    let options = NSMutableDictionary::<NSString, objc2::runtime::AnyObject>::new();
+    let website = ns_string!("https://fek.io");
+    let text = NSString::from_str(&format!("David Fekke LLC\n{website}"));
+    let credits =
+        NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &text);
+    let paragraph = NSMutableParagraphStyle::new();
+    paragraph.setAlignment(NSTextAlignment::Center);
+    let all = NSRange::new(0, text.length());
+    // SAFETY: The attributes use AppKit's expected value types and UTF-16 ranges
+    // from the same string. The panel accepts attributed credits, strings and an image.
+    unsafe {
+        credits.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, all);
+        credits.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(13.), all);
+        credits.addAttribute_value_range(NSLinkAttributeName, website, text.rangeOfString(website));
+        options.insert(NSAboutPanelOptionCredits, &credits);
+        options.insert(NSAboutPanelOptionApplicationName, ns_string!("Blog Header"));
+        options.insert(
+            NSAboutPanelOptionApplicationVersion,
+            &NSString::from_str(env!("CARGO_PKG_VERSION")),
+        );
+        if let Some(icon) = app.applicationIconImage() {
+            options.insert(NSAboutPanelOptionApplicationIcon, &icon);
+        }
+        app.orderFrontStandardAboutPanelWithOptions(&options);
+    }
+}
+
 pub fn open(args: Args) -> Result<()> {
     gpui_platform::application().run(move |cx| {
+        set_unbundled_dock_icon();
+        cx.on_action(|_: &About, _| show_about());
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.bind_keys([
@@ -46,7 +103,11 @@ pub fn open(args: Args) -> Result<()> {
             KeyBinding::new("cmd-shift-z", Redo, None),
         ]);
         cx.set_menus([
-            Menu::new("Blog Header").items([MenuItem::action("Quit Blog Header", Quit)]),
+            Menu::new("Blog Header").items([
+                MenuItem::action("About Blog Header", About),
+                MenuItem::separator(),
+                MenuItem::action("Quit Blog Header", Quit),
+            ]),
             Menu::new("File").items([
                 MenuItem::action("Generate Header", Generate),
                 MenuItem::action("Save PNG…", Save),
@@ -142,17 +203,13 @@ impl Editor {
                         let Some(dir) = paths.into_iter().next() else {
                             return;
                         };
-                        if let Err(e) = crate::generation::check_models(&dir, false) {
-                            this.error = Some(format!("{e:#}"));
-                        } else {
-                            let url = NSURL::from_directory_path(&dir);
-                            NSUserDefaults::standardUserDefaults()
-                                .setURL_forKey(url.as_deref(), ns_string!("BlogHeaderModels"));
-                            this.models = Some(dir);
-                            this.error = None;
-                            if generate {
-                                this.generate(window, cx);
-                            }
+                        let url = NSURL::from_directory_path(&dir);
+                        NSUserDefaults::standardUserDefaults()
+                            .setURL_forKey(url.as_deref(), ns_string!("BlogHeaderModels"));
+                        this.models = Some(dir);
+                        this.error = None;
+                        if generate {
+                            this.generate(window, cx);
                         }
                     }
                     Ok(None) => (),
@@ -180,11 +237,6 @@ impl Editor {
             return;
         };
         let job = self.args.job(dir);
-        if let Err(e) = crate::generation::check_models(&job.dir, false) {
-            self.error = Some(format!("{e:#}"));
-            cx.notify();
-            return;
-        }
         self.running = true;
         self.seed = Some(job.seed);
         self.error = None;
@@ -244,6 +296,10 @@ impl Editor {
         // Reserve the ends of the bar for prompt preparation and final decoding.
         // The middle tracks all transformer blocks, not a simulated timer.
         match event {
+            Event::Downloading(name, percent) => {
+                self.progress = f32::from(percent) / 100.;
+                self.status = format!("Downloading {name} · {percent}%");
+            }
             Event::Loading => (self.progress, self.status) = (0.01, "Loading Qwen3".into()),
             Event::Writing | Event::UsingPrompt => {
                 (self.progress, self.status) = (0.05, "Writing the image prompt".into())

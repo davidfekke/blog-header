@@ -1,14 +1,11 @@
 //! The CLI and the Mac window share the same local inference pipeline.
-use crate::{flux, qwen, vae};
-use anyhow::{Context, Result, ensure};
-use std::{
-    fs,
-    path::{Path, PathBuf},
+use crate::{
+    flux,
+    models::{self, KLEIN, QWEN, VAE},
+    qwen, vae,
 };
-
-const QWEN: &str = "Qwen3-4B-Q4_K_M.gguf";
-const KLEIN: &str = "flux-2-klein-4b-Q4_K_M.gguf";
-const VAE: &str = "flux2_ae.safetensors";
+use anyhow::{Context, Result, ensure};
+use std::path::PathBuf;
 
 pub struct Job {
     pub dir: PathBuf,
@@ -23,6 +20,7 @@ pub enum Input {
 }
 
 pub enum Event {
+    Downloading(&'static str, u8),
     Loading,
     Writing,
     UsingPrompt,
@@ -40,22 +38,6 @@ pub enum Output {
     Image(Vec<u8>),
 }
 
-pub fn check_models(dir: &Path, prompt_only: bool) -> Result<()> {
-    for name in [QWEN, KLEIN, VAE] {
-        if prompt_only && name != QWEN {
-            continue;
-        }
-        let path = dir.join(name);
-        ensure!(
-            path.is_file(),
-            "missing model {}. Check GGUF_HOME or --models-dir",
-            path.display()
-        );
-        fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
-    }
-    Ok(())
-}
-
 impl Job {
     pub fn run(
         &self,
@@ -64,6 +46,9 @@ impl Job {
         previews: bool,
         mut notify: impl FnMut(Event),
     ) -> Result<Output> {
+        models::prepare(&self.dir, prompt_only, |name, percent| {
+            notify(Event::Downloading(name, percent))
+        })?;
         notify(Event::Loading);
         let model = qwen::Qwen::load(&self.dir.join(QWEN)).context("loading Qwen3")?;
         let prompt = match input {
@@ -142,7 +127,9 @@ mod tests {
             height: 128,
             seed: 137,
         };
-        check_models(&job.dir, false)?;
+        for name in [QWEN, KLEIN, VAE] {
+            ensure!(job.dir.join(name).is_file(), "missing {name}");
+        }
         let render = |previews| -> Result<Vec<u8>> {
             let mut steps = Vec::new();
             let mut blocks = 0;

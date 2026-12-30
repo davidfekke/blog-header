@@ -2,6 +2,7 @@ mod flux;
 mod generation;
 #[cfg(target_os = "macos")]
 mod gui;
+mod models;
 mod qwen;
 mod vae;
 mod weights;
@@ -62,7 +63,7 @@ struct Args {
     #[arg(long,conflicts_with_all=["headline","body","body_file","prompt_only"])]
     prompt: Option<String>,
 
-    /// Folder containing the three model files (overrides GGUF_HOME)
+    /// Folder for existing models and automatic downloads (overrides GGUF_HOME)
     #[arg(long, value_name = "DIR")]
     models_dir: Option<PathBuf>,
 
@@ -248,7 +249,6 @@ fn run(args: Args) -> Result<()> {
             );
         }
     }
-    generation::check_models(&job.dir, args.prompt_only)?;
     let destination = args.output.as_deref().map(png_file).transpose()?;
     eprintln!("blog-header · seed {} · Apple Accelerate", job.seed);
     let total = if args.prompt_only { 2 } else { 6 };
@@ -260,6 +260,7 @@ fn run(args: Args) -> Result<()> {
     };
 
     let output = job.run(input, args.prompt_only, false, |event| match event {
+        Event::Downloading(name, percent) => eprintln!("Downloading {name} · {percent}%"),
         Event::Loading => stage(1, "Loading Qwen3 4B"),
         Event::Writing => stage(2, "Writing the image prompt"),
         Event::UsingPrompt => stage(2, "Using supplied prompt"),

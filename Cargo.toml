@@ -15,6 +15,8 @@ png = "0.18"
 rand = "0.9"
 rand_distr = "0.5"
 tokenizers = {version="0.23",default-features=false,features=["fancy-regex"]}
+hex = "0.4"
+sha2 = "0.11"
 tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -24,7 +26,8 @@ gpui_platform = { version = "0.3", default-features = false, features = ["font-k
 image = { version = "0.25", default-features = false }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
-    "NSAppearance", "NSFont", "NSResponder",
+    "NSAppearance", "NSApplication", "NSAttributedString", "NSFont", "NSImage",
+    "NSParagraphStyle", "NSResponder",
     "NSScrollView", "NSText", "NSTextView", "NSView",
 ] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSURL", "NSUndoManager", "NSUserDefaults"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSBundle", "NSData", "NSURL", "NSUndoManager", "NSUserDefaults"] }

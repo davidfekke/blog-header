@@ -20,6 +20,10 @@ fn models_dir_overrides_gguf_home() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("environment models");
     let flag = tmp.path().join("explicit models");
+    // Block the model paths with directories so neither invocation can download.
+    for dir in [&home, &flag] {
+        std::fs::create_dir_all(dir.join("Qwen3-4B-Q4_K_M.gguf")).unwrap();
+    }
     let mut cmd = command();
     cmd.env("GGUF_HOME", &home);
     assert_error(&mut cmd, "environment models/Qwen3-4B-Q4_K_M.gguf");

@@ -12,7 +12,7 @@ open "target/release/Blog Header.app"
 ```
 
 1. Enter a **Headline**. Paste an article into **Body** or leave it blank. Tab switches between the fields.
-2. Click **Generate header** or press **⌘ Return**. If prompted, select the folder containing all three [model files](#set-up-the-model-directory). The app remembers your selection. Use **Model folder** to change it.
+2. Click **Generate header** or press **⌘ Return**. If prompted, choose a folder for the [model files](#set-up-the-model-directory). An empty folder works. The app remembers your selection. Use **Model folder** to change it.
 3. Follow the progress bar through prompt writing, denoising and decoding. With **Live previews** enabled, the frame shows the model’s current prediction after each of the first three Euler steps. The fourth step produces the final image. Early previews can be blurry. Turn previews off before generating to skip three extra decoder passes and use less memory.
 4. Click **Save PNG…** or press **⌘ S** to choose a destination. Save before generating another image or closing the window. The app keeps the image in memory until you save it.
 
@@ -24,15 +24,17 @@ You can also run `cargo run --release` or `./target/release/blog-header --gui`. 
 
 ## Set up the model directory
 
-Store all three files together in any folder. The app reads the files locally and does not download them. For the CLI, set `GGUF_HOME` to the folder that directly contains them, including the `.safetensors` file.
+When you start generation, the Mac app and CLI download any missing files from Hugging Face into your chosen folder. Allow about 5.44 GB for all three files or 2.50 GB for `--prompt-only`. Downloads use the system curl and show progress for each file. Your article and prompt stay on your Mac.
+
+The app checks the size and SHA-256 checksum of each download before saving it under its final name. If a download fails, generate again to retry that file. Existing files are reused as-is, so you can work offline once the required files are in place. To replace a damaged file, move it out of the folder and generate again.
 
 | File | Use |
 | --- | --- |
-| `Qwen3-4B-Q4_K_M.gguf` | Quantized writer, tokenizer and text encoder |
-| `flux-2-klein-4b-Q4_K_M.gguf` | Distilled FLUX.2 Klein 4B transformer |
-| `flux2_ae.safetensors` | FLUX.2 autoencoder |
+| [`Qwen3-4B-Q4_K_M.gguf`](https://huggingface.co/unsloth/Qwen3-4B-GGUF/blob/main/Qwen3-4B-Q4_K_M.gguf) | Quantized writer, tokenizer and text encoder |
+| [`flux-2-klein-4b-Q4_K_M.gguf`](https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF/blob/main/flux-2-klein-4b-Q4_K_M.gguf) | Distilled FLUX.2 Klein 4B transformer |
+| [`flux2_ae.safetensors`](https://huggingface.co/nvidia/PiD/blob/main/checkpoints/flux2_ae.safetensors) | FLUX.2 autoencoder |
 
-For example, if you store the files in `~/Models`, run this in your terminal before starting the app.
+For the CLI, set `GGUF_HOME` to the folder where you want the files. The CLI creates the folder if needed.
 
 ```sh
 export GGUF_HOME="$HOME/Models"
