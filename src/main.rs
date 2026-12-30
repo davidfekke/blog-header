@@ -1,10 +1,14 @@
 mod flux;
+mod generation;
+#[cfg(target_os = "macos")]
+mod gui;
 mod qwen;
 mod vae;
 mod weights;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
+use generation::{Event, Input, Job, Output};
 use std::{
     fs,
     io::{self, IsTerminal, Read, Write},
@@ -13,23 +17,24 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const QWEN: &str = "Qwen3-4B-Q4_K_M.gguf";
-const KLEIN: &str = "flux-2-klein-4b-Q4_K_M.gguf";
-const VAE: &str = "flux2_ae.safetensors";
-
 /// Turn a post into a PNG using local Qwen3 and FLUX.2 Klein weights.
 #[derive(Parser, Debug)]
 #[command(
     version,
     after_help = "Examples:
+  blog-header --gui
   blog-header --headline 'Learning to fly' --body-file post.md -o flight.png
   blog-header --headline 'Building in Rust' --body 'A small print shop on my Mac.' -o rust.png
   cat post.md | blog-header --headline 'Island hopping' --prompt-only
   blog-header --prompt 'A watercolor of a seaplane at sunrise' --seed 42 -o island.png"
 )]
 struct Args {
+    /// Open the Mac window (also the default on macOS with no arguments)
+    #[arg(long, conflicts_with_all = ["headline", "body", "body_file", "output", "force", "prompt", "prompt_only"])]
+    gui: bool,
+
     /// Article title. Pass the body inline, from a file, or through stdin
-    #[arg(short = 't', long, required_unless_present = "prompt")]
+    #[arg(short = 't', long, required_unless_present_any = ["prompt", "gui"])]
     headline: Option<String>,
 
     /// Inline article text
@@ -44,7 +49,7 @@ struct Args {
     #[arg(
         short,
         long,
-        required_unless_present = "prompt_only",
+        required_unless_present_any = ["prompt_only", "gui"],
         value_name = "PNG"
     )]
     output: Option<PathBuf>,
@@ -190,20 +195,49 @@ fn render_progress(step: usize, block: usize, start: Instant) {
     }
 }
 
+impl Args {
+    fn model_dir(&self) -> Option<PathBuf> {
+        self.models_dir
+            .clone()
+            .or_else(|| std::env::var_os("GGUF_HOME").map(PathBuf::from))
+            .filter(|path| !path.as_os_str().is_empty())
+    }
+
+    fn job(&self, dir: PathBuf) -> Job {
+        Job {
+            dir,
+            width: self.width,
+            height: self.height,
+            seed: if self.seed < 0 {
+                rand::random::<u32>() as u64
+            } else {
+                self.seed as u64
+            },
+        }
+    }
+}
+
 fn run(args: Args) -> Result<()> {
     let start = Instant::now();
-    let dir = args
-        .models_dir
-        .clone()
-        .or_else(|| std::env::var_os("GGUF_HOME").map(PathBuf::from))
-        .filter(|path| !path.as_os_str().is_empty())
-        .context("set GGUF_HOME or pass --models-dir to specify the model directory")?;
     validate_dimensions(args.width, args.height)?;
-    let article = if let Some(title) = &args.headline {
+    if args.gui {
+        #[cfg(target_os = "macos")]
+        return gui::open(args);
+        #[cfg(not(target_os = "macos"))]
+        bail!("the GUI requires macOS");
+    }
+    let job = args.job(
+        args.model_dir()
+            .context("set GGUF_HOME or pass --models-dir to specify the model directory")?,
+    );
+    let input = if let Some(title) = &args.headline {
         ensure!(!title.trim().is_empty(), "empty headline");
-        Some((title.trim(), read_body(&args)?))
+        Input::Article {
+            headline: title.clone(),
+            body: read_body(&args)?,
+        }
     } else {
-        None
+        Input::Prompt(args.prompt.context("missing --prompt or --headline")?)
     };
     if let Some(path) = &args.output {
         check_destination(path, args.force)?;
@@ -214,25 +248,9 @@ fn run(args: Args) -> Result<()> {
             );
         }
     }
-    for name in [QWEN, KLEIN, VAE] {
-        if args.prompt_only && name != QWEN {
-            continue;
-        }
-        let path = dir.join(name);
-        ensure!(
-            path.is_file(),
-            "missing model {}. Check GGUF_HOME or --models-dir",
-            path.display()
-        );
-        fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
-    }
+    generation::check_models(&job.dir, args.prompt_only)?;
     let destination = args.output.as_deref().map(png_file).transpose()?;
-    let seed = if args.seed < 0 {
-        rand::random::<u32>() as u64
-    } else {
-        args.seed as u64
-    };
-    eprintln!("blog-header · seed {seed} · Apple Accelerate");
+    eprintln!("blog-header · seed {} · Apple Accelerate", job.seed);
     let total = if args.prompt_only { 2 } else { 6 };
     let stage = |n: usize, description: &str| {
         eprintln!(
@@ -241,50 +259,33 @@ fn run(args: Args) -> Result<()> {
         )
     };
 
-    stage(1, "Loading Qwen3 4B");
-    let model = qwen::Qwen::load(&dir.join(QWEN)).context("loading Qwen3")?;
-    let prompt = match article {
-        Some((title, body)) => {
-            stage(2, "Writing the image prompt");
-            model
-                .write_prompt(title, body.trim(), seed)
-                .context("writing the description")?
+    let output = job.run(input, args.prompt_only, false, |event| match event {
+        Event::Loading => stage(1, "Loading Qwen3 4B"),
+        Event::Writing => stage(2, "Writing the image prompt"),
+        Event::UsingPrompt => stage(2, "Using supplied prompt"),
+        Event::Encoding(prompt) => {
+            eprintln!("      {prompt}");
+            stage(3, "Encoding the prompt for FLUX");
         }
-        None => {
-            stage(2, "Using supplied prompt");
-            let text = args.prompt.context("missing --prompt or --headline")?;
-            ensure!(!text.trim().is_empty(), "empty prompt");
-            text
-        }
-    };
-    if args.prompt_only {
-        println!("{prompt}");
-        return Ok(());
-    }
-    eprintln!("      {prompt}");
-    stage(3, "Encoding the prompt for FLUX");
-    let context = model
-        .condition(&prompt)
-        .context("encoding image description")?;
-    drop(model);
-    stage(
-        4,
-        &format!(
-            "Rendering {}×{} with FLUX.2 Klein 4B",
-            args.width, args.height
+        Event::Rendering => stage(
+            4,
+            &format!(
+                "Rendering {}×{} with FLUX.2 Klein 4B",
+                args.width, args.height
+            ),
         ),
-    );
-    let latent = flux::generate(
-        &dir.join(KLEIN),
-        &context,
-        args.width,
-        args.height,
-        seed,
-        |step, block| render_progress(step, block, start),
-    )
-    .context("running FLUX.2 Klein")?;
-    stage(5, "Decoding the image");
-    let rgb = vae::decode(&dir.join(VAE), &latent).context("decoding FLUX.2 latents")?;
+        Event::Block(step, block) => render_progress(step, block, start),
+        Event::Previewing(_) | Event::Preview(..) => (),
+        Event::Decoding => stage(5, "Decoding the image"),
+        Event::Decoder(level, w, h) => eprintln!("      Decoder {level}/4 · {w}×{h}"),
+    })?;
+    let rgb = match output {
+        Output::Prompt(prompt) => {
+            println!("{prompt}");
+            return Ok(());
+        }
+        Output::Image(rgb) => rgb,
+    };
     stage(6, "Saving the PNG");
     let (Some(output), Some(tmp)) = (args.output, destination) else {
         bail!("missing --output")
@@ -297,12 +298,39 @@ fn run(args: Args) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    if cfg!(target_os = "macos") && std::env::args_os().len() == 1 {
+        return run(Args::parse_from(["blog-header", "--gui"]));
+    }
     run(Args::parse())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gui_accepts_render_settings_without_cli_input_or_output() -> Result<()> {
+        let args = Args::try_parse_from([
+            "blog-header",
+            "--gui",
+            "--models-dir",
+            "test models",
+            "--width",
+            "512",
+            "--height",
+            "256",
+            "--seed",
+            "137",
+        ])?;
+        assert!(args.gui && args.headline.is_none() && args.output.is_none());
+        let job = args.job(args.model_dir().unwrap());
+        assert_eq!(job.dir, Path::new("test models"));
+        assert_eq!((job.width, job.height, job.seed), (512, 256, 137));
+        assert!(Args::try_parse_from(["blog-header", "--gui", "--prompt-only"]).is_err());
+        assert!(Args::try_parse_from(["blog-header", "--gui", "-o", "out.png"]).is_err());
+        Ok(())
+    }
+
     #[test]
     fn cli_defaults_and_sources() -> Result<()> {
         use clap::CommandFactory;

@@ -218,13 +218,25 @@ impl Flux {
     }
 }
 
+pub enum Update {
+    Block(usize, usize),
+    Prediction(usize, Tensor),
+}
+
+// The intermediate Euler states still contain injected noise. Extrapolate
+// this step's velocity to t = 0 for display, leaving the sampler untouched.
+fn prediction(x: &Tensor, velocity: &Tensor, t: f64) -> Result<Tensor> {
+    Ok((x + velocity.affine(-t, 0.)?)?)
+}
+
 pub fn generate(
     path: &Path,
     context: &Tensor,
     width: usize,
     height: usize,
     seed: u64,
-    mut progress: impl FnMut(usize, usize),
+    previews: bool,
+    mut progress: impl FnMut(Update),
 ) -> Result<Tensor> {
     let rows = height / 16;
     let cols = width / 16;
@@ -242,8 +254,13 @@ pub fn generate(
     let mut x = Tensor::from_vec(noise, (count, 128), &Device::Cpu)?;
     // Euler integration of the rectified flow from noise (t=1) to artwork (t=0).
     for (i, pair) in schedule(count).windows(2).enumerate() {
-        progress(i + 1, 0);
-        let velocity = model.predict(&x, pair[0], |b| progress(i + 1, b))?;
+        let step = i + 1;
+        progress(Update::Block(step, 0));
+        let velocity = model.predict(&x, pair[0], |b| progress(Update::Block(step, b)))?;
+        if previews && step < STEPS {
+            let clean = prediction(&x, &velocity, pair[0])?.reshape((rows, cols, 128))?;
+            progress(Update::Prediction(step, clean));
+        }
         x = (x + velocity.affine(pair[1] - pair[0], 0.)?)?;
     }
     Ok(x.reshape((rows, cols, 128))?)
@@ -252,6 +269,16 @@ pub fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_projects_to_zero_without_changing_the_sampler() -> Result<()> {
+        let x = Tensor::new(&[1f32, -1.], &Device::Cpu)?;
+        let v = Tensor::new(&[2f32, 4.], &Device::Cpu)?;
+        assert_eq!(prediction(&x, &v, 0.75)?.to_vec1::<f32>()?, [-0.5, -4.]);
+        assert_eq!(x.to_vec1::<f32>()?, [1., -1.]);
+        Ok(())
+    }
+
     #[test]
     fn default_schedule() {
         let ts = schedule(2048);

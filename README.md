@@ -1,10 +1,30 @@
 # blog-header
 
-Turn an article into a wide PNG on your Mac. One Rust executable loads Qwen3 to write an illustration prompt, uses Qwen3 again to encode it, runs FLUX.2 Klein, and decodes the result into RGB pixels. Inference runs locally. The program has no web service, API key, Python environment, or external inference command.
+Turn a headline or article into a wide PNG on your Mac. The GPUI window and command line share one Rust executable. Qwen3 writes and encodes an illustration prompt, FLUX.2 Klein generates the artwork, and an autoencoder decodes it into RGB pixels. Inference runs locally. The program has no web service, API key, Python environment, or external inference command.
+
+## Use the Mac app
+
+Double-click **Blog Header.app** in `target/release`. To build or refresh the Finder app from the project folder, run
+
+```sh
+./scripts/build-mac-app.sh
+open "target/release/Blog Header.app"
+```
+
+1. Enter a **Headline**. Paste an article into **Body** or leave it blank. Tab switches between the fields.
+2. Click **Generate header** or press **⌘ Return**. If prompted, select the folder containing all three [model files](#set-up-the-model-directory). The app remembers your selection. Use **Model folder** to change it.
+3. Follow the progress bar through prompt writing, denoising and decoding. With **Live previews** enabled, the frame shows the model’s current prediction after each of the first three Euler steps. The fourth step produces the final image. Early previews can be blurry. Turn previews off before generating to skip three extra decoder passes and use less memory.
+4. Click **Save PNG…** or press **⌘ S** to choose a destination. Save before generating another image or closing the window. The app keeps the image in memory until you save it.
+
+You can also run `cargo run --release` or `./target/release/blog-header --gui`. Use `--gui` with `--models-dir`, `--seed`, `--width` or `--height` to override the defaults for that session. For example,
+
+```sh
+./target/release/blog-header --gui --width 512 --height 256 --seed 137
+```
 
 ## Set up the model directory
 
-Store all three files together in any folder. Set `GGUF_HOME` to the folder that directly contains them, including the `.safetensors` file. The app reads the files locally and does not download them.
+Store all three files together in any folder. The app reads the files locally and does not download them. For the CLI, set `GGUF_HOME` to the folder that directly contains them, including the `.safetensors` file.
 
 | File | Use |
 | --- | --- |
@@ -26,9 +46,9 @@ export GGUF_HOME="$HOME/Documents/cplusplus/stable-diffusion.cpp/models"
 
 To keep the setting across Terminal sessions on macOS with zsh, add the appropriate `export` line to `~/.zshrc`. For scheduled jobs, set `GGUF_HOME` in the job's environment.
 
-Use `--models-dir /path/to/models` to override `GGUF_HOME` for a single run. The app requires one of these settings. Only `Qwen3-4B-Q4_K_M.gguf` is needed for `--prompt-only`.
+Use `--models-dir /path/to/models` to override `GGUF_HOME` for a single run. The CLI requires one of these settings. Only `Qwen3-4B-Q4_K_M.gguf` is needed for `--prompt-only`. The Mac window falls back to the last folder selected in the app when neither setting is available.
 
-## Try it
+## Use the command line
 
 From Terminal, use the release build already in the project.
 
@@ -86,23 +106,28 @@ To change the writing instructions permanently, edit [src/art-director.txt](src/
 
 The model layouts are specific to these weights. The defaults are 1024 × 512 pixels, four Euler steps, the FLUX.2 schedule, CFG 1.0 (one conditional pass), and a fresh random seed. `--seed -1` also randomizes. `--width` and `--height` accept multiples of 16 from 128 through 2048 with a total limit of 1,048,576 pixels. The writing instructions assume a wide header.
 
-The macOS build uses Rust, Candle and Apple Accelerate on the CPU. Qwen weights are released before loading the diffusion model, and diffusion weights are released before loading the decoder. It does not require Metal. Use the release build for inference.
+Inference uses Rust, Candle and Apple Accelerate on the CPU. The Mac window uses Metal for display. Qwen weights are released before loading the diffusion model. With live previews on, the decoder stays in memory alongside FLUX. With previews off and on the CLI, the program releases FLUX before loading the decoder. Use the release build for inference.
 
 ## Build and verify
 
-Rust with edition 2024 support and the macOS developer tools are required to rebuild. Cargo may download dependencies during the first build.
+Install the macOS developer tools and Rust via rustup. The project selects Rust 1.100.1 for GPUI 0.3. Cargo may download dependencies and create a local lockfile during the first build.
 
 ```sh
-cargo build --release --locked
+cargo build --release
 cargo test --release --locked
 cargo clippy --release --all-targets --locked -- -D warnings
 ./target/release/blog-header --help
 ```
 
-The regular tests use small synthetic tensors and temporary files. For a full test with the local weights, run the first example above.
+The regular tests use small synthetic tensors and temporary files. With `GGUF_HOME` set, you can also check that the live previews arrive in order and that enabling them leaves the final pixels unchanged.
+
+```sh
+cargo test --release --locked live_previews_preserve_final_pixels -- --ignored
+```
 
 ## Implementation notes
 
+- [src/gui.rs](src/gui.rs) runs inference in the background and sends updates to the GPUI window. [src/gui/fields.rs](src/gui/fields.rs) embeds AppKit text editors. [src/generation.rs](src/generation.rs) coordinates the shared model pipeline.
 - [src/qwen.rs](src/qwen.rs) handles causal attention, cached decoding and sampling. A separate pass concatenates hidden states from layers 9, 18 and 27 for Klein.
 - [src/flux.rs](src/flux.rs) implements four-axis rotary positions, the double and single stream blocks, and the Euler update. [src/vae.rs](src/vae.rs) unpacks the latent patches and decodes the RGB image.
 - [src/weights.rs](src/weights.rs) loads GGUF data with Candle. It keeps the large matrices quantized between projections.

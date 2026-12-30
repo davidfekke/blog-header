@@ -4,9 +4,13 @@ use candle_core::{Device, Module, Storage, Tensor, safetensors};
 use candle_nn::{GroupNorm, ops};
 use std::{collections::HashMap, path::Path};
 
-struct Decoder(HashMap<String, Tensor>);
+pub struct Decoder(HashMap<String, Tensor>);
 
 impl Decoder {
+    pub fn load(path: &Path) -> Result<Self> {
+        Ok(Self(safetensors::load(path, &Device::Cpu)?))
+    }
+
     fn get(&self, name: &str) -> Result<&Tensor> {
         self.0
             .get(name)
@@ -59,7 +63,11 @@ impl Decoder {
         Ok((x + self.conv("mid.attn_1.proj_out", &y)?)?)
     }
 
-    fn decode(&self, latent: &Tensor) -> Result<Tensor> {
+    pub fn decode(
+        &self,
+        latent: &Tensor,
+        mut progress: impl FnMut(usize, usize, usize),
+    ) -> Result<Vec<u8>> {
         let (rows, cols, _) = latent.dims3()?;
         let std = (self.get("bn.running_var")? + 1e-4)?.sqrt()?;
         let z = latent
@@ -77,7 +85,7 @@ impl Decoder {
         x = self.resnet("mid.block_2", x)?;
         for level in (0..4).rev() {
             let (_, _, h, w) = x.dims4()?;
-            eprintln!("      Decoder {}/4 · {w}×{h}", 4 - level);
+            progress(4 - level, w, h);
             for i in 0..3 {
                 x = self.resnet(&format!("up.{level}.block.{i}"), x)?;
             }
@@ -87,7 +95,7 @@ impl Decoder {
             }
         }
         x = self.norm("norm_out", &x)?.silu()?;
-        self.conv("conv_out", &x)
+        rgb_pixels(&self.conv("conv_out", &x)?)
     }
 }
 
@@ -150,10 +158,8 @@ fn conv3_tiled(x: &Tensor, kernel: &Tensor, max_elements: usize) -> Result<Tenso
     Ok(Tensor::from_vec(output, (1, out, h, w), &Device::Cpu)?)
 }
 
-pub fn decode(path: &Path, latent: &Tensor) -> Result<Vec<u8>> {
-    let model = Decoder(safetensors::load(path, &Device::Cpu)?);
-    let pixels = model
-        .decode(latent)?
+fn rgb_pixels(image: &Tensor) -> Result<Vec<u8>> {
+    let pixels = image
         .permute((0, 2, 3, 1))?
         .contiguous()?
         .flatten_all()?

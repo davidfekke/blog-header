@@ -72,11 +72,14 @@ impl Qwen {
 
     pub fn write_prompt(&self, title: &str, body: &str, seed: u64) -> Result<String> {
         let escape = |s: &str| s.replace("<|", "< |");
-        let prefix = format!(
-            "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\nHeadline: {}\nArticle:\n",
+        let mut prefix = format!(
+            "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\nHeadline: {}",
             INSTRUCTION.trim(),
             escape(title)
         );
+        if !body.is_empty() {
+            prefix.push_str("\nArticle:\n");
+        }
         let mut ids = encode(&self.tok, &prefix)?;
         let suffix = encode(&self.tok, ASSISTANT)?;
         ensure!(ids.len() + suffix.len() < LIMIT - 128, "headline too long");
