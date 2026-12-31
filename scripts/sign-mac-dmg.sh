@@ -40,10 +40,22 @@ codesign "${sign[@]}" --identifier com.davidfekke.blog-header.dmg "$dmg"
 codesign --verify --strict --verbose=2 "$dmg"
 
 # Apple notarizes the app inside the signed DMG in the same submission.
-if [[ "$MACOS_NOTARIZATION_KEY" == *"-----BEGIN PRIVATE KEY-----"* ]]; then
-    printf '%s\n' "$MACOS_NOTARIZATION_KEY" > "$work/AuthKey.p8"
+# Accept raw PEM (including secrets pasted with literal \n sequences) and
+# whitespace-wrapped base64. Validating the key avoids a cryptic base64 error.
+normalized_key=$(printf '%s' "$MACOS_NOTARIZATION_KEY" | sed 's/\\n/
+/g')
+if [[ "$normalized_key" == *"-----BEGIN "*"PRIVATE KEY-----"* ]]; then
+    printf '%s\n' "$normalized_key" > "$work/AuthKey.p8"
 else
-    printf '%s' "$MACOS_NOTARIZATION_KEY" | base64 -D > "$work/AuthKey.p8"
+    compact_key=$(printf '%s' "$MACOS_NOTARIZATION_KEY" | tr -d '[:space:]')
+    if ! printf '%s' "$compact_key" | base64 -D > "$work/AuthKey.p8"; then
+        echo "Error: MACOS_NOTARIZATION_KEY is neither valid PEM nor valid base64." >&2
+        exit 1
+    fi
+fi
+if ! openssl pkey -in "$work/AuthKey.p8" -noout >/dev/null 2>&1; then
+    echo "Error: MACOS_NOTARIZATION_KEY does not contain a valid private key." >&2
+    exit 1
 fi
 xcrun notarytool submit "$dmg" --wait --output-format json \
     --key "$work/AuthKey.p8" --key-id "$MACOS_NOTARIZATION_KEY_ID" \
