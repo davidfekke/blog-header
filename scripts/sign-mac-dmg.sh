@@ -40,8 +40,9 @@ codesign "${sign[@]}" --identifier com.davidfekke.blog-header.dmg "$dmg"
 codesign --verify --strict --verbose=2 "$dmg"
 
 # Apple notarizes the app inside the signed DMG in the same submission.
-if [[ "$MACOS_NOTARIZATION_KEY" == *"-----BEGIN PRIVATE KEY-----"* ]]; then
-    printf '%s\n' "$MACOS_NOTARIZATION_KEY" > "$work/AuthKey.p8"
+notarization_key=$(printf '%b' "$MACOS_NOTARIZATION_KEY")
+if [[ "$notarization_key" == *"-----BEGIN "* && "$notarization_key" == *"PRIVATE KEY-----"* ]]; then
+    printf '%s\n' "$notarization_key" > "$work/AuthKey.p8"
 else
     printf '%s' "$MACOS_NOTARIZATION_KEY" | base64 -D > "$work/AuthKey.p8"
 fi
