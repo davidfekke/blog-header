@@ -128,6 +128,30 @@ The regular tests use small synthetic tensors and temporary files. With `GGUF_HO
 cargo test --release --locked live_previews_preserve_final_pixels -- --ignored
 ```
 
+## Create a notarized ZIP on your Mac
+
+After running `./scripts/build-mac-app.sh`, use your Developer ID Application certificate name from `security find-identity -v -p codesigning` to sign the app and submit it to Apple.
+
+```sh
+export MACOS_SIGNING_IDENTITY="Developer ID Application: Example Inc (TEAMID)"
+./scripts/sign-bundled-app.sh --notarize "target/release/Blog Header.app"
+```
+
+Signing uses your certificate. Apple's notary service also needs a Keychain profile. Set `MACOS_NOTARIZATION_PROFILE` to reuse an existing profile or use the default `blog-header`.
+
+If the profile is missing, the script offers to create it in Terminal. Enter your Apple Account email, then enter an [app-specific password](https://support.apple.com/en-us/102654) at Apple's secure prompt. The script gets the team ID from the signed app. Once `notarytool` validates and saves the profile, the script retries the same ZIP automatically.
+
+For a noninteractive run, first [save the profile](https://developer.apple.com/documentation/technotes/tn3147-migrating-to-the-latest-notarization-tool) in Terminal using your email and developer team ID.
+
+```sh
+xcrun notarytool store-credentials "blog-header" \
+  --apple-id "you@example.com" --team-id "TEAMID"
+```
+
+The script waits for acceptance, staples the ticket to the app, then checks the ticket and distribution policy on a copy extracted from the new ZIP. Share `target/release/Blog Header-notarized.zip` after the script succeeds.
+
+Omit `--notarize` to sign and verify locally without submitting the app. For ad hoc local testing, set `MACOS_SIGNING_IDENTITY=-`.
+
 ## Publish a macOS release
 
 The [Release macOS workflow](.github/workflows/release.yml) builds an Apple silicon DMG. To set it up, add these [Actions secrets](https://github.com/davidfekke/blog-header/settings/secrets/actions) from the original signing files and credentials. The names match the `playmidi` workflow. GitHub keeps repository secrets separate.
