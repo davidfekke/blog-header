@@ -168,7 +168,7 @@ The [Release macOS workflow](.github/workflows/release.yml) builds an Apple sili
 | --- | --- |
 | `MACOS_CERTIFICATE` | Base64-encoded Developer ID Application `.p12` including the private key |
 | `MACOS_CERTIFICATE_PASSWORD` | Password used when exporting the `.p12` |
-| `MACOS_NOTARIZATION_KEY` | Base64-encoded App Store Connect team API private key (`.p8`) |
+| `MACOS_NOTARIZATION_KEY` | App Store Connect team API private key (`.p8`), as its raw contents or base64-encoded |
 | `MACOS_NOTARIZATION_KEY_ID` | API key ID for that `.p8` |
 | `MACOS_NOTARIZATION_TEAM_ID` | App Store Connect **issuer ID** (UUID) used by `notarytool --issuer`. The ten-character developer team ID will fail here. |
 

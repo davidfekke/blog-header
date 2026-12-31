@@ -40,7 +40,11 @@ codesign "${sign[@]}" --identifier com.davidfekke.blog-header.dmg "$dmg"
 codesign --verify --strict --verbose=2 "$dmg"
 
 # Apple notarizes the app inside the signed DMG in the same submission.
-printf '%s' "$MACOS_NOTARIZATION_KEY" | base64 -D > "$work/AuthKey.p8"
+if [[ "$MACOS_NOTARIZATION_KEY" == *"-----BEGIN PRIVATE KEY-----"* ]]; then
+    printf '%s\n' "$MACOS_NOTARIZATION_KEY" > "$work/AuthKey.p8"
+else
+    printf '%s' "$MACOS_NOTARIZATION_KEY" | base64 -D > "$work/AuthKey.p8"
+fi
 xcrun notarytool submit "$dmg" --wait --output-format json \
     --key "$work/AuthKey.p8" --key-id "$MACOS_NOTARIZATION_KEY_ID" \
     --issuer "$MACOS_NOTARIZATION_TEAM_ID" | tee "$work/result.json"
