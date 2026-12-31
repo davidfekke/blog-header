@@ -11,7 +11,7 @@ Double-click **Blog Header.app** in `target/release`. To build or refresh the Fi
 open "target/release/Blog Header.app"
 ```
 
-1. Enter a **Headline**. Paste an article into **Body** or leave it blank.
+1. Enter a **Headline** and an optional **Body**, or [import a Markdown file](#import-a-markdown-file).
 2. Keep the default **Width** and **Height** of 1024 × 512 pixels or enter a [custom size](#image-settings). Tab and Shift Tab move between fields. Size changes apply to the next generation.
 3. Click **Generate header** or press **⌘ Return**. If prompted, choose a folder for the [model files](#set-up-the-model-directory). An empty folder works. The app remembers your selection. Use **Model folder** to change it.
 4. Follow the progress bar through prompt writing, denoising and decoding. With **Live previews** enabled, the frame shows the model’s current prediction after each of the first three Euler steps. The fourth step produces the final image. Early previews can be blurry. Turn previews off before generating to skip three extra decoder passes and use less memory.
@@ -22,6 +22,14 @@ You can also run `cargo run --release` or `./target/release/blog-header --gui`. 
 ```sh
 ./target/release/blog-header --gui --width 512 --height 256 --seed 137
 ```
+
+### Import a Markdown file
+
+Click **Open or drop Markdown…** beside **Article** or press **⌘ O** to choose a file. You can also drag one `.md`, `.markdown` or `.mdx` file from Finder onto the button.
+
+The app fills **Headline** from the top-level `title` in the YAML frontmatter and copies everything after the closing `---` into **Body**, including blank lines and Markdown formatting. Both fields stay editable. If the file cannot be read or the frontmatter lacks a valid title, your existing text stays in place.
+
+Try [this example post](examples/first-flight.md).
 
 ## Set up the model directory
 

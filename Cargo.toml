@@ -1,6 +1,6 @@
 [package]
 name = "blog-header"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Generate local blog artwork with Qwen3 and FLUX.2 Klein"
 publish = false
@@ -31,3 +31,4 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSScrollView", "NSText", "NSTextView", "NSView",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSBundle", "NSData", "NSURL", "NSUndoManager", "NSUserDefaults"] }
+yaml_serde = "0.10"

@@ -5,7 +5,7 @@ use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSFont, NSTextView,
 };
-use objc2_foundation::{NSString, NSUndoManager};
+use objc2_foundation::{NSRange, NSString, NSUndoManager};
 use std::ptr::NonNull;
 
 pub struct Field {
@@ -16,6 +16,24 @@ pub struct Field {
 impl Field {
     pub fn value(&self) -> String {
         self.text.string().to_string()
+    }
+
+    pub fn replace(&self, value: &str) {
+        let range = NSRange::new(0, self.text.string().length());
+        let replacement = NSString::from_str(value);
+        // Use AppKit's editing notifications so an import participates in Undo.
+        self.text.breakUndoCoalescing();
+        if self
+            .text
+            .shouldChangeTextInRange_replacementString(range, Some(&replacement))
+        {
+            self.text
+                .replaceCharactersInRange_withString(range, &replacement);
+            self.text.didChangeText();
+            let start = NSRange::new(0, 0);
+            self.text.setSelectedRange(start);
+            self.text.scrollRangeToVisible(start);
+        }
     }
 }
 
@@ -55,6 +73,7 @@ impl Fields {
             }
             .expect("macOS supports embedded AppKit views");
             handle.set_background(white(), cx);
+            handle.reserve_action::<super::OpenMarkdown>();
             handle.reserve_action::<super::Generate>();
             handle.reserve_action::<super::Save>();
             handle.reserve_action::<super::SwitchField>();

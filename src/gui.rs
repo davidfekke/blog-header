@@ -1,4 +1,5 @@
 mod fields;
+mod markdown;
 mod view;
 
 use crate::{
@@ -27,6 +28,7 @@ actions!(
     blog_header,
     [
         About,
+        OpenMarkdown,
         Generate,
         Save,
         SwitchField,
@@ -93,6 +95,7 @@ pub fn open(args: Args) -> Result<()> {
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-w", Quit, None),
+            KeyBinding::new("cmd-o", OpenMarkdown, None),
             KeyBinding::new("cmd-enter", Generate, None),
             KeyBinding::new("cmd-s", Save, None),
             KeyBinding::new("tab", SwitchField, None),
@@ -111,6 +114,7 @@ pub fn open(args: Args) -> Result<()> {
                 MenuItem::action("Quit Blog Header", Quit),
             ]),
             Menu::new("File").items([
+                MenuItem::action("Open Markdown…", OpenMarkdown),
                 MenuItem::action("Generate Header", Generate),
                 MenuItem::action("Save PNG…", Save),
             ]),
@@ -151,6 +155,7 @@ struct Editor {
     fields: Fields,
     models: Option<PathBuf>,
     previews: bool,
+    importing: bool,
     running: bool,
     saving: bool,
     progress: f32,
@@ -176,6 +181,7 @@ impl Editor {
             args,
             models,
             previews: true,
+            importing: false,
             running: false,
             saving: false,
             progress: 0.,
@@ -187,6 +193,62 @@ impl Editor {
             final_rgb: None,
             seed: None,
         }
+    }
+
+    fn busy(&self) -> bool {
+        self.importing || self.running || self.saving
+    }
+
+    fn choose_markdown(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let dialog = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open Markdown".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let selection = dialog
+                .await
+                .context("Opening the Markdown picker")
+                .and_then(|r| r);
+            _ = this.update(cx, |this, cx| match selection {
+                Ok(Some(paths)) => this.import_markdown(paths, cx),
+                Ok(None) => (),
+                Err(e) => {
+                    this.error = Some(format!("{e:#}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn import_markdown(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.importing = true;
+        cx.notify();
+        let import = cx.background_spawn(async move { markdown::read(&paths) });
+        cx.spawn(async move |this, cx| {
+            let result = import.await;
+            _ = this.update(cx, |this, cx| {
+                this.importing = false;
+                match result {
+                    Ok(article) => {
+                        this.fields.headline.replace(&article.headline);
+                        this.fields.body.replace(&article.body);
+                        this.error = None;
+                    }
+                    Err(e) => this.error = Some(format!("{e:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn choose_models(&mut self, generate: bool, cx: &mut Context<Self>) {
@@ -226,7 +288,7 @@ impl Editor {
     }
 
     fn generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.running || self.saving {
+        if self.busy() {
             return;
         }
         let headline = self.fields.headline.value();
@@ -363,7 +425,7 @@ impl Editor {
         let Some(rgb) = self.final_rgb.clone() else {
             return;
         };
-        if self.saving {
+        if self.busy() {
             return;
         }
         let (width, height) = (self.args.width, self.args.height);

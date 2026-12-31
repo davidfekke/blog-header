@@ -1,7 +1,7 @@
-use super::{Editor, Generate, Redo, Save, SwitchField, Undo, fields::Field};
+use super::{Editor, Generate, OpenMarkdown, Redo, Save, SwitchField, Undo, fields::Field};
 use gpui::{
-    Context, Div, FontWeight, ObjectFit, PromptLevel, Role, Toggled, Window, div, img, prelude::*,
-    px, relative, rgb, white,
+    Context, Div, ExternalPaths, FontWeight, ObjectFit, PlatformInput, PromptLevel, Role, Stateful,
+    Toggled, Window, div, img, prelude::*, px, relative, rgb, white,
 };
 
 const INK: u32 = 0x192538;
@@ -19,6 +19,21 @@ fn heading(text: &'static str) -> Div {
         .text_size(px(21.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text)
+}
+
+fn button(id: &'static str, label: &'static str) -> Stateful<Div> {
+    row()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .px(px(14.))
+        .h(px(33.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(rgb(LINE))
+        .bg(white())
+        .font_weight(FontWeight::MEDIUM)
+        .child(label)
 }
 
 fn field(input: &Field) -> Div {
@@ -45,7 +60,41 @@ fn dimension(label: &'static str, input: &Field) -> Div {
 
 impl Editor {
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
-        let busy = self.running || self.saving;
+        let busy = self.busy();
+        let open = button(
+            "open-markdown",
+            if self.importing {
+                "Opening…"
+            } else {
+                "Open or drop Markdown…"
+            },
+        )
+        .when(busy, |d| d.opacity(0.5))
+        .when(!busy, |d| {
+            d.cursor_pointer()
+                .hover(|s| s.border_color(rgb(BLUE)).text_color(rgb(BLUE)))
+                .on_drag_move::<ExternalPaths>(|drag, window, cx| {
+                    // GPUI 0.3 suppresses hover and drops after a keystroke until
+                    // it sees a mouse move. File drags don't switch modes themselves.
+                    if window.last_input_was_keyboard()
+                        && drag.bounds.contains(&drag.event.position)
+                    {
+                        let movement = drag.event.clone();
+                        window.defer(cx, move |window, cx| {
+                            window.dispatch_event(PlatformInput::MouseMove(movement), cx);
+                        });
+                    }
+                })
+                .drag_over::<ExternalPaths>(|s, _, _, _| {
+                    s.bg(rgb(0xe4efff))
+                        .border_color(rgb(BLUE))
+                        .text_color(rgb(BLUE))
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.choose_markdown(cx)))
+                .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
+                    this.import_markdown(files.paths().to_vec(), cx)
+                }))
+        });
         let models = self
             .models
             .as_ref()
@@ -103,7 +152,12 @@ impl Editor {
             .border_color(rgb(LINE))
             .p(px(24.))
             .gap(px(16.))
-            .child(heading("Article"))
+            .child(
+                row()
+                    .justify_between()
+                    .child(heading("Article"))
+                    .child(open),
+            )
             .child(
                 div()
                     .flex()
@@ -189,20 +243,7 @@ impl Editor {
         let available = window.viewport_size();
         let width = (f32::from(available.width) - SIDEBAR - 66.)
             .min((f32::from(available.height) - 196.) * ratio);
-        let button = |id: &'static str, label: &'static str| {
-            row()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label)
-                .px(px(14.))
-                .h(px(33.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(rgb(LINE))
-                .bg(white())
-                .font_weight(FontWeight::MEDIUM)
-                .child(label)
-        };
+        let can_save = self.final_rgb.is_some() && !self.busy();
         let save = button(
             "save",
             if self.saving {
@@ -211,8 +252,8 @@ impl Editor {
                 "Save PNG…"
             },
         )
-        .when(self.final_rgb.is_none() || self.saving, |d| d.opacity(0.5))
-        .when(self.final_rgb.is_some() && !self.saving, |d| {
+        .when(!can_save, |d| d.opacity(0.5))
+        .when(can_save, |d| {
             d.cursor_pointer()
                 .hover(|s| s.border_color(rgb(BLUE)).text_color(rgb(BLUE)))
                 .on_click(cx.listener(|this, _, _, cx| this.save(cx)))
@@ -409,6 +450,7 @@ impl Render for Editor {
             .bg(rgb(0xf4f6fa))
             .text_color(rgb(INK))
             .text_size(px(13.))
+            .on_action(cx.listener(|this, _: &OpenMarkdown, _, cx| this.choose_markdown(cx)))
             .on_action(cx.listener(|this, _: &Generate, window, cx| this.generate(window, cx)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
