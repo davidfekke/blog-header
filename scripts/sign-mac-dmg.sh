@@ -16,6 +16,7 @@ printf '%s' "$MACOS_CERTIFICATE" | base64 -D > "$work/signing.p12"
 security create-keychain -p "$password" "$keychain"
 security unlock-keychain -p "$password" "$keychain"
 security list-keychains -d user -s "$keychain"
+security default-keychain -d user -s "$keychain"
 security import "$work/signing.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
 identities=$(security find-identity -p codesigning -v "$keychain" \
@@ -30,7 +31,7 @@ app="$stage/Blog Header.app"
 mkdir "$stage"
 ditto "target/release/Blog Header.app" "$app"
 ln -s /Applications "$stage/Applications"
-sign=(--keychain "$keychain" --sign "$identities" --timestamp)
+sign=(--sign "$identities" --timestamp)
 codesign "${sign[@]}" --force --options runtime "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
