@@ -17,13 +17,19 @@ security create-keychain -p "$password" "$keychain"
 security unlock-keychain -p "$password" "$keychain"
 security import "$work/signing.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+identities=$(security find-identity -p codesigning -v "$keychain" \
+    | awk '$1 ~ /^[0-9]+\)$/ && $2 ~ /^[0-9A-Fa-f]{40}$/ { print $2 }')
+if [[ -z "$identities" || "$identities" == *$'\n'* ]]; then
+    echo "Error: Expected exactly one codesigning identity in MACOS_CERTIFICATE." >&2
+    exit 1
+fi
 
 stage="$work/volume"
 app="$stage/Blog Header.app"
 mkdir "$stage"
 ditto "target/release/Blog Header.app" "$app"
 ln -s /Applications "$stage/Applications"
-sign=(--keychain "$keychain" --sign "$MACOS_SIGNING_IDENTITY" --timestamp)
+sign=(--keychain "$keychain" --sign "$identities" --timestamp)
 codesign "${sign[@]}" --force --options runtime "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 

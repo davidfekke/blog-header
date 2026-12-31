@@ -154,13 +154,12 @@ Omit `--notarize` to sign and verify locally without submitting the app. For ad 
 
 ## Publish a macOS release
 
-The [Release macOS workflow](.github/workflows/release.yml) builds an Apple silicon DMG. To set it up, add these [Actions secrets](https://github.com/davidfekke/blog-header/settings/secrets/actions) from the original signing files and credentials. The names match the `playmidi` workflow. GitHub keeps repository secrets separate.
+The [Release macOS workflow](.github/workflows/release.yml) builds an Apple silicon DMG. To set it up, add these [Actions secrets](https://github.com/davidfekke/blog-header/settings/secrets/actions) from the original signing files and credentials. GitHub keeps repository secrets separate.
 
 | Secret | Value |
 | --- | --- |
 | `MACOS_CERTIFICATE` | Base64-encoded Developer ID Application `.p12` including the private key |
 | `MACOS_CERTIFICATE_PASSWORD` | Password used when exporting the `.p12` |
-| `MACOS_SIGNING_IDENTITY` | Full certificate name, such as `Developer ID Application: Example Inc (TEAMID)` |
 | `MACOS_NOTARIZATION_KEY` | Base64-encoded App Store Connect team API private key (`.p8`) |
 | `MACOS_NOTARIZATION_KEY_ID` | API key ID for that `.p8` |
 | `MACOS_NOTARIZATION_TEAM_ID` | App Store Connect **issuer ID** (UUID) used by `notarytool --issuer`. The ten-character developer team ID will fail here. |
